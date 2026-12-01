@@ -21,11 +21,6 @@ namespace MonitorAgent
                 var appDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName) ?? "";
                 var smartctlPath = Path.Combine(appDir, "smartctl.exe");
                 if (File.Exists(smartctlPath)) File.Delete(smartctlPath);
-
-                // Eliminar la carpeta de smartmontools si quedó de instalaciones anteriores.
-                var smartmontoolsDir = @"C:\Program Files\smartmontools";
-                if (Directory.Exists(smartmontoolsDir))
-                    Directory.Delete(smartmontoolsDir, true);
             }
             catch { }
             ApiClient.EnableModernTls();
