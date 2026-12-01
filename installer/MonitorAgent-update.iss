@@ -11,11 +11,6 @@
 ; Compilar a mano (después de: dotnet build -c Release):
 ;   & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=1.3.6.0" "installer\MonitorAgent-update.iss"
 ; Resultado: installer\Output\SauberDesk-Agent-1.3.6.0-setup.exe
-
-#ifndef MyAppVersion
-  #define MyAppVersion "0.0.0"
-#endif
-
 #define ServiceName       "MonitorAgent"
 #define MonitorInstallDir "{autopf}\MonitorAgent"
 ; Carpeta con el agente compilado (Release). Orden de preferencia:
@@ -29,6 +24,10 @@
   #else
     #define BuildDir "..\src\MonitorAgent\bin\Release\net48"
   #endif
+#endif
+
+#ifndef MyAppVersion
+  #define MyAppVersion GetVersionNumbersString(LocalBuildDir + "\MonitorAgent.exe")
 #endif
 
 [Setup]
@@ -52,12 +51,18 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Source: "{#BuildDir}\MonitorAgent.exe";        DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
 Source: "{#BuildDir}\MonitorAgent.exe.config"; DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
 Source: "{#BuildDir}\Newtonsoft.Json.dll";     DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
+Source: "{#BuildDir}\smartctl.exe";            DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion; Check: SmartctlDisponible
 
 [Run]
 ; Si el actualizador del agente ya lo arrancó, no pasa nada.
 Filename: "{sys}\net.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden
 
 [Code]
+function SmartctlDisponible(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{#BuildDir}\smartctl.exe'));
+end;
+
 function ServiceExists(): Boolean;
 var
   ResultCode: Integer;

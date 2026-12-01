@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Diagnostics;
+using System.IO;
 using System.Management;
 using MonitorAgent.Infrastructure;
 using MonitorAgent.Models;
@@ -103,8 +105,18 @@ namespace MonitorAgent.Collectors
                         CopyIfAvailable(r.ULong("LoadUnloadCycleCount"), value => info.LoadUnloadCycleCount = value);
                         CopyIfAvailable(r.ULong("LoadUnloadCycleCountMax"), value => info.LoadUnloadCycleCountMax = value);
                     }
-                    if (counters.Count == 0)
-                        Log.Info("Disco sin contadores de fiabilidad: " + info.Model);
+                    // Fallback con smartctl (si está disponible): más fiable para NVMe, lee el SMART nativo.
+                    if (info.WearPercent == null && (info.MediaType == "SSD" || info.MediaType == "SCM" || info.MediaType == "Unspecified"))
+                    {
+                        var wear = TrySmartctlWear(info.DeviceId);
+                        if (wear.HasValue && wear.Value >= 0 && wear.Value <= 100)
+                        {
+                            info.WearPercent = wear.Value;
+                            info.LifeLeftPercent = 100 - wear.Value;
+                        }
+                    }
+                    if (counters.Count == 0 && info.WearPercent == null)
+                        Log.Info("Disco sin contadores de fiabilidad ni Wear: " + info.Model);
                 }
                 catch { /* disco sin contadores de fiabilidad (USB, RAID, etc.) */ }
 
@@ -177,6 +189,78 @@ namespace MonitorAgent.Collectors
         static string Health(int? v)
         {
             switch (v) { case 0: return "Healthy"; case 1: return "Warning"; case 2: return "Unhealthy"; case 5: return "Unknown"; default: return "Unknown"; }
+        }
+
+        static string FindSmartctl()
+        {
+            try
+            {
+                var appDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
+                if (!string.IsNullOrEmpty(appDir))
+                {
+                    var local = Path.Combine(appDir, "smartctl.exe");
+                    if (File.Exists(local)) return local;
+                }
+                foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+                {
+                    try
+                    {
+                        var candidate = Path.Combine(dir.Trim(), "smartctl.exe");
+                        if (File.Exists(candidate)) return candidate;
+                    }
+                    catch { }
+                }
+                foreach (var candidate in new[]
+                {
+                    @"C:\Program Files\smartmontools\bin\smartctl.exe",
+                    @"C:\Program Files (x86)\smartmontools\bin\smartctl.exe"
+                })
+                {
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static int? TrySmartctlWear(string deviceId)
+        {
+            var smartctl = FindSmartctl();
+            if (smartctl == null) return null;
+            if (!int.TryParse(deviceId, out var idx)) return null;
+            try
+            {
+                var psi = new ProcessStartInfo(smartctl, "-A \\\\.\\PhysicalDrive" + idx)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return null;
+                    string output = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(15000);
+                    foreach (var rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var line = rawLine;
+                        if (line.IndexOf("Percentage Used", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            line.IndexOf("Percentage_Used", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            var parts = line.Split(':');
+                            if (parts.Length >= 2)
+                            {
+                                var num = new string(parts[1].Where(c => char.IsDigit(c)).ToArray());
+                                if (int.TryParse(num, out var used) && used >= 0 && used <= 100)
+                                    return used;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
     }
 }
