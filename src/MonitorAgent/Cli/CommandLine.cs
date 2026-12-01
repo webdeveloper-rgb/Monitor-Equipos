@@ -15,6 +15,7 @@ namespace MonitorAgent.Cli
   --uninstall                                                         Detiene y elimina el servicio
   --dump                                                              Imprime el informe JSON sin enviarlo
   --once                                                              Genera y envia un informe ahora
+  --update                                                            Comprueba e instala actualizaciones ahora
   --console                                                           Ejecuta en primer plano (Enter para salir)";
 
         public static Dictionary<string, string> Parse(string[] args)

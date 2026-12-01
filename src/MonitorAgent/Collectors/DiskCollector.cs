@@ -16,8 +16,13 @@ namespace MonitorAgent.Collectors
 
         public string Name => "disks";
 
+        // Resultado del sondeo smartctl: se calcula una sola vez por ciclo.
+        static List<SmartctlDiskInfo> _smartctlCache;
+        static DateTime _smartctlCacheTime;
+
         public void Collect(Report report, CollectorContext context)
         {
+            var smartctlDisks = GetSmartctlDisks();
             foreach (var d in Wmi.Query(StorageNamespace, "SELECT * FROM MSFT_PhysicalDisk"))
             {
                 var info = new DiskInfo
@@ -105,14 +110,14 @@ namespace MonitorAgent.Collectors
                         CopyIfAvailable(r.ULong("LoadUnloadCycleCount"), value => info.LoadUnloadCycleCount = value);
                         CopyIfAvailable(r.ULong("LoadUnloadCycleCountMax"), value => info.LoadUnloadCycleCountMax = value);
                     }
-                    // Fallback con smartctl (si está disponible): más fiable para NVMe, lee el SMART nativo.
-                    if (info.WearPercent == null && (info.MediaType == "SSD" || info.MediaType == "SCM" || info.MediaType == "Unspecified"))
+                    // Fallback con smartctl (si está disponible): más fiable, lee el SMART nativo.
+                    if (info.WearPercent == null)
                     {
-                        var wear = TrySmartctlWear(info.DeviceId);
-                        if (wear.HasValue && wear.Value >= 0 && wear.Value <= 100)
+                        var match = FindSmartctlDisk(smartctlDisks, info);
+                        if (match != null && match.LifeLeftPercent.HasValue)
                         {
-                            info.WearPercent = wear.Value;
-                            info.LifeLeftPercent = 100 - wear.Value;
+                            info.LifeLeftPercent = match.LifeLeftPercent.Value;
+                            info.WearPercent = 100 - match.LifeLeftPercent.Value;
                         }
                     }
                     if (counters.Count == 0 && info.WearPercent == null)
@@ -191,6 +196,154 @@ namespace MonitorAgent.Collectors
             switch (v) { case 0: return "Healthy"; case 1: return "Warning"; case 2: return "Unhealthy"; case 5: return "Unknown"; default: return "Unknown"; }
         }
 
+        sealed class SmartctlDiskInfo
+        {
+            public string Device { get; set; }
+            public string Type { get; set; }
+            public string SerialNumber { get; set; }
+            public string Model { get; set; }
+            public int? LifeLeftPercent { get; set; }
+        }
+
+        static List<SmartctlDiskInfo> GetSmartctlDisks()
+        {
+            var result = new List<SmartctlDiskInfo>();
+            var smartctl = FindSmartctl();
+            if (smartctl == null) return result;
+
+            // Caché de 60 s para no repetir el sondeo si Collect se llama varias veces.
+            if (_smartctlCache != null && (DateTime.UtcNow - _smartctlCacheTime).TotalSeconds < 60)
+                return _smartctlCache;
+
+            try
+            {
+                // Obtener lista de dispositivos y tipos.
+                var psi = new ProcessStartInfo(smartctl, "--scan")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                string scanOutput;
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) { _smartctlCache = result; _smartctlCacheTime = DateTime.UtcNow; return result; }
+                    scanOutput = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(15000);
+                }
+
+                foreach (var line in scanOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    // Formato: /dev/sda -d ata # /dev/sda, ATA device
+                    var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 3 || parts[1] != "-d") continue;
+                    var device = parts[0];
+                    var type = parts[2];
+
+                    var info = new SmartctlDiskInfo { Device = device, Type = type };
+                    try
+                    {
+                        var psi2 = new ProcessStartInfo(smartctl, "-d " + type + " -A " + device)
+                        {
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+                        string output;
+                        using (var p2 = Process.Start(psi2))
+                        {
+                            if (p2 == null) continue;
+                            output = p2.StandardOutput.ReadToEnd();
+                            p2.WaitForExit(15000);
+                        }
+
+                        foreach (var rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var l = rawLine;
+                            // Serial number
+                            if (info.SerialNumber == null && l.IndexOf("Serial Number", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                var sp = l.Split(':');
+                                if (sp.Length >= 2) info.SerialNumber = sp[1].Trim();
+                            }
+                            // Model
+                            if (info.Model == null && (l.IndexOf("Device Model", StringComparison.OrdinalIgnoreCase) >= 0
+                                || l.IndexOf("Model Number", StringComparison.OrdinalIgnoreCase) >= 0))
+                            {
+                                var sp = l.Split(':');
+                                if (sp.Length >= 2) info.Model = sp[1].Trim();
+                            }
+                            // NVMe: Percentage Used
+                            if (l.IndexOf("Percentage Used", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                l.IndexOf("Percentage_Used", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                var sp = l.Split(':');
+                                if (sp.Length >= 2)
+                                {
+                                    var num = new string(sp[1].Where(c => char.IsDigit(c)).ToArray());
+                                    if (int.TryParse(num, out var used) && used >= 0 && used <= 100)
+                                        info.LifeLeftPercent = 100 - used;
+                                }
+                            }
+                            // ATA: atributos de desgaste (valor normalizado = % vida restante)
+                            if (info.LifeLeftPercent == null &&
+                                (l.IndexOf("Wearout", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 l.IndexOf("Wear_Leveling", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 l.IndexOf("Wear Leveling", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 l.IndexOf("Life_Left", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 l.IndexOf("Life Left", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 l.IndexOf("SSD_Life", StringComparison.OrdinalIgnoreCase) >= 0))
+                            {
+                                foreach (var token in l.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+                                {
+                                    if (token.Length == 3 && int.TryParse(token, out var val) && val >= 0 && val <= 100)
+                                    {
+                                        info.LifeLeftPercent = val;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                    result.Add(info);
+                }
+            }
+            catch { }
+
+            _smartctlCache = result;
+            _smartctlCacheTime = DateTime.UtcNow;
+            return result;
+        }
+
+        static SmartctlDiskInfo FindSmartctlDisk(List<SmartctlDiskInfo> list, DiskInfo disk)
+        {
+            if (list == null || list.Count == 0) return null;
+            // Emparejar por número de serie.
+            if (!string.IsNullOrWhiteSpace(disk.SerialNumber))
+            {
+                foreach (var s in list)
+                {
+                    if (!string.IsNullOrWhiteSpace(s.SerialNumber) &&
+                        string.Equals(s.SerialNumber.Trim(), disk.SerialNumber.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return s;
+                }
+            }
+            // Emparejar por modelo.
+            if (!string.IsNullOrWhiteSpace(disk.Model))
+            {
+                foreach (var s in list)
+                {
+                    if (!string.IsNullOrWhiteSpace(s.Model) &&
+                        s.Model.IndexOf(disk.Model, StringComparison.OrdinalIgnoreCase) >= 0)
+                        return s;
+                }
+            }
+            return null;
+        }
+
         static string FindSmartctl()
         {
             try
@@ -228,38 +381,68 @@ namespace MonitorAgent.Collectors
             var smartctl = FindSmartctl();
             if (smartctl == null) return null;
             if (!int.TryParse(deviceId, out var idx)) return null;
-            try
+
+            // Algunos discos requieren especificar el tipo de dispositivo (-d).
+            foreach (var args in new[]
             {
-                var psi = new ProcessStartInfo(smartctl, "-A \\\\.\\PhysicalDrive" + idx)
+                "-d nvme -A \\\\.\\PhysicalDrive" + idx,
+                "-d ata -A \\\\.\\PhysicalDrive" + idx,
+                "-d sat -A \\\\.\\PhysicalDrive" + idx,
+                "-A \\\\.\\PhysicalDrive" + idx
+            })
+            {
+                try
                 {
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (var p = Process.Start(psi))
-                {
-                    if (p == null) return null;
-                    string output = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit(15000);
-                    foreach (var rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    var psi = new ProcessStartInfo(smartctl, args)
                     {
-                        var line = rawLine;
-                        if (line.IndexOf("Percentage Used", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            line.IndexOf("Percentage_Used", StringComparison.OrdinalIgnoreCase) >= 0)
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using (var p = Process.Start(psi))
+                    {
+                        if (p == null) continue;
+                        string output = p.StandardOutput.ReadToEnd();
+                        p.WaitForExit(15000);
+                        foreach (var rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                         {
-                            var parts = line.Split(':');
-                            if (parts.Length >= 2)
+                            var line = rawLine;
+                            // NVMe: "Percentage Used"
+                            if (line.IndexOf("Percentage Used", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                line.IndexOf("Percentage_Used", StringComparison.OrdinalIgnoreCase) >= 0)
                             {
-                                var num = new string(parts[1].Where(c => char.IsDigit(c)).ToArray());
-                                if (int.TryParse(num, out var used) && used >= 0 && used <= 100)
-                                    return used;
+                                var parts = line.Split(':');
+                                if (parts.Length >= 2)
+                                {
+                                    var num = new string(parts[1].Where(c => char.IsDigit(c)).ToArray());
+                                    if (int.TryParse(num, out var used) && used >= 0 && used <= 100)
+                                        return 100 - used;
+                                }
+                            }
+
+                            // ATA/SATA: atributos de desgaste (el valor normalizado es el % de vida restante).
+                            if (line.IndexOf("Wearout", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                line.IndexOf("Wear_Leveling", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                line.IndexOf("Wear Leveling", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                line.IndexOf("Life_Left", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                line.IndexOf("Life Left", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                line.IndexOf("SSD_Life", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                // El valor normalizado es el primer token de 3 dígitos (000-100).
+                                foreach (var token in line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+                                {
+                                    if (token.Length == 3 && int.TryParse(token, out var val) && val >= 0 && val <= 100)
+                                    {
+                                        return val;
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                catch { }
             }
-            catch { }
             return null;
         }
     }
