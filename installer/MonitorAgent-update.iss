@@ -55,7 +55,7 @@ Source: "{#BuildDir}\smartctl.exe";            DestDir: "{#MonitorInstallDir}"; 
 
 [Run]
 ; Instalar smartmontools (smartctl) silenciosamente si no está presente, para leer vida útil de NVMe.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"if (-not (Get-Command smartctl -ErrorAction SilentlyContinue)) { try { winget install -e --id smartmontools.smartmontools --silent --accept-package-agreements --accept-source-agreements } catch {} }\""; Flags: runhidden; Check: not SmartctlDisponible
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command ""if (-not (Get-Command smartctl -ErrorAction SilentlyContinue)) { try { winget install -e --id smartmontools.smartmontools --silent --accept-package-agreements --accept-source-agreements } catch {} }"""; Flags: runhidden; Check: not SmartctlDisponible
 ; Si el actualizador del agente ya lo arrancó, no pasa nada.
 Filename: "{sys}\net.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden
 
