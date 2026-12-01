@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Management;
+using MonitorAgent.Infrastructure;
 using MonitorAgent.Models;
 
 namespace MonitorAgent.Collectors
@@ -54,10 +55,33 @@ namespace MonitorAgent.Collectors
 
                 try
                 {
-                    foreach (ManagementObject r in d.GetRelated("MSFT_StorageReliabilityCounter"))
+                    var counters = new List<ManagementObject>();
+                    try { foreach (ManagementObject r in d.GetRelated("MSFT_StorageReliabilityCounter")) counters.Add(r); }
+                    catch { /* GetRelated no resuelve en algunos proveedores */ }
+                    // Fallback: si la asociación no devuelve nada, consultar todos los contadores y emparejar por ObjectId.
+                    if (counters.Count == 0)
+                    {
+                        try
+                        {
+                            var all = Wmi.Query(StorageNamespace, "SELECT * FROM MSFT_StorageReliabilityCounter");
+                            var diskObjectId = d.Str("ObjectId");
+                            foreach (var r in all)
+                            {
+                                var counterObjectId = r.Str("ObjectId") ?? "";
+                                if (!string.IsNullOrEmpty(diskObjectId) && counterObjectId.IndexOf(diskObjectId, StringComparison.OrdinalIgnoreCase) >= 0)
+                                    counters.Add(r);
+                            }
+                            if (counters.Count == 0 && all.Count == 1)
+                                counters.Add(all[0]);
+                        }
+                        catch { /* sin contadores disponibles */ }
+                    }
+
+                    foreach (ManagementObject r in counters)
                     {
                         var wear = r.Int("Wear");
-                        if (wear != null && wear >= 0 && wear <= 100)
+                        // El desgaste solo aplica a medios flash (SSD/SCM); en HDD se deja nulo para no dar una vida útil engañosa.
+                        if ((info.MediaType == "SSD" || info.MediaType == "SCM") && wear != null && wear >= 0 && wear <= 100)
                         {
                             info.WearPercent = wear;
                             info.LifeLeftPercent = 100 - wear;
@@ -79,6 +103,8 @@ namespace MonitorAgent.Collectors
                         CopyIfAvailable(r.ULong("LoadUnloadCycleCount"), value => info.LoadUnloadCycleCount = value);
                         CopyIfAvailable(r.ULong("LoadUnloadCycleCountMax"), value => info.LoadUnloadCycleCountMax = value);
                     }
+                    if (counters.Count == 0)
+                        Log.Info("Disco sin contadores de fiabilidad: " + info.Model);
                 }
                 catch { /* disco sin contadores de fiabilidad (USB, RAID, etc.) */ }
 

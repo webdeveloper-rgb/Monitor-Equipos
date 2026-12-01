@@ -81,18 +81,22 @@ namespace MonitorAgent.Cli
             string name = AppInfo.ServiceName;
             StopExistingService(name);
 
-            int result = Sc("config " + name + " binPath= \"" + exe + "\" start= delayed-auto obj= LocalSystem DisplayName= \"Monitor Agent\"");
+            // No se especifica 'obj=' para usar la cuenta predeterminada (LocalSystem): evita fallos
+            // en equipos con Windows en otros idiomas donde el nombre de la cuenta está localizado.
+            int result = Sc("config " + name + " binPath= \"" + exe + "\" start= delayed-auto DisplayName= \"Monitor Agent\"");
             if (result != 0)
             {
-                result = Sc("create " + name + " binPath= \"" + exe + "\" start= delayed-auto obj= LocalSystem DisplayName= \"Monitor Agent\"");
+                result = Sc("create " + name + " binPath= \"" + exe + "\" start= delayed-auto DisplayName= \"Monitor Agent\"");
                 if (result != 0)
                     throw new InvalidOperationException("No se pudo crear ni actualizar el servicio MonitorAgent (sc.exe " + result + ").");
             }
             if (Sc("description " + name + " \"Agente de monitorizacion de hardware y eventos\"") != 0)
                 throw new InvalidOperationException("No se pudo actualizar la descripcion del servicio MonitorAgent.");
             Sc("failure " + name + " reset= 86400 actions= restart/60000/restart/60000/restart/60000");
-            if (Sc("start " + name) != 0)
-                throw new InvalidOperationException("No se pudo iniciar el servicio MonitorAgent.");
+            int startResult = Sc("start " + name);
+            // 0 = iniciado, 1056 = ya estaba en ejecución: ambos son aceptables.
+            if (startResult != 0 && startResult != 1056)
+                throw new InvalidOperationException("No se pudo iniciar el servicio MonitorAgent (sc.exe " + startResult + ").");
             Console.WriteLine("Instalado. Config en: " + AppInfo.DataDir);
         }
 
@@ -103,8 +107,13 @@ namespace MonitorAgent.Cli
             {
                 if (service == null || service.Status == ServiceControllerStatus.Stopped)
                     return;
-                service.Stop();
-                service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                try
+                {
+                    if (service.Status != ServiceControllerStatus.StopPending)
+                        service.Stop();
+                    service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                }
+                catch { /* Si no se detiene a tiempo, se intentará de nuevo; no abortar la instalación aquí */ }
             }
         }
 
