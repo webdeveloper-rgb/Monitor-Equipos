@@ -51,12 +51,21 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Source: "{#BuildDir}\MonitorAgent.exe";        DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
 Source: "{#BuildDir}\MonitorAgent.exe.config"; DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
 Source: "{#BuildDir}\Newtonsoft.Json.dll";     DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
+; Instalador de smartmontools (smartctl) opcional: se copia e instala solo si smartctl no está presente.
+Source: "{#BuildDir}\smartmontools-7.5-win64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: not SmartctlDisponible
 
 [Run]
+; Instalar smartmontools (smartctl) silenciosamente si no está presente.
+Filename: "{tmp}\smartmontools-7.5-win64.exe"; Parameters: "/S"; Flags: runhidden; Check: not SmartctlDisponible
 ; Si el actualizador del agente ya lo arrancó, no pasa nada.
 Filename: "{sys}\net.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden
 
 [Code]
+function SmartctlDisponible(): Boolean;
+begin
+  Result := FileExists('C:\Program Files\smartmontools\bin\smartctl.exe');
+end;
+
 function ServiceExists(): Boolean;
 var
   ResultCode: Integer;

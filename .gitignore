@@ -483,3 +483,4 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+installer/Output/SauberDesk-Agent-1.4.4.0-setup.exe
