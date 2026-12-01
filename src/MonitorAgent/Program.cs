@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.ServiceProcess;
 using MonitorAgent.Api;
 using MonitorAgent.Cli;
@@ -13,6 +15,19 @@ namespace MonitorAgent
     {
         static int Main(string[] args)
         {
+            // Limpieza de versiones anteriores que incluían smartctl (ya no se usa).
+            try
+            {
+                var appDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName) ?? "";
+                var smartctlPath = Path.Combine(appDir, "smartctl.exe");
+                if (File.Exists(smartctlPath)) File.Delete(smartctlPath);
+
+                // Eliminar la carpeta de smartmontools si quedó de instalaciones anteriores.
+                var smartmontoolsDir = @"C:\Program Files\smartmontools";
+                if (Directory.Exists(smartmontoolsDir))
+                    Directory.Delete(smartmontoolsDir, true);
+            }
+            catch { }
             ApiClient.EnableModernTls();
 
             // Arrancado por el Service Control Manager
