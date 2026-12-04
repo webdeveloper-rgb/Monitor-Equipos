@@ -114,7 +114,7 @@ jobs:
         if: steps.ver.outputs.skip != 'true'
         shell: pwsh
         run: |
-          $exe = Get-ChildItem $env:OUTPUT_DIR -Filter '*-setup.exe' | Select-Object -First 1
+          $exe = Get-Item (Join-Path $env:OUTPUT_DIR "SauberDesk-Agent-$env:VERSION4-setup.exe") -ErrorAction SilentlyContinue
           if (-not $exe) { throw "No se encontró el instalador en $env:OUTPUT_DIR" }
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
           $url = "https://github.com/$env:RELEASES_REPO/releases/download/$env:TAG/$($exe.Name)"
