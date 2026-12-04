@@ -87,12 +87,14 @@ jobs:
       - name: Descargar instalador de smartmontools
         if: steps.ver.outputs.skip != 'true'
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $dst = Join-Path (Split-Path $env:PROJECT) 'bin/Release/net48/smartmontools-setup.exe'
-          gh release download RELEASE_7_5 --repo smartmontools/smartmontools --pattern '*win32-setup.exe' --output $dst
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dst)) { throw "No se pudo descargar smartmontools" }
+          $url = 'https://sourceforge.net/projects/smartmontools/files/smartmontools/7.5/smartmontools-7.5.win32-setup.exe/download'
+          curl.exe -fL --retry 3 -o $dst $url
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo descargar smartmontools ($LASTEXITCODE)" }
+          # SourceForge puede devolver una página HTML en lugar del archivo: comprobar la cabecera "MZ".
+          $head = [IO.File]::ReadAllBytes((Resolve-Path $dst))[0..1]
+          if ($head[0] -ne 0x4D -or $head[1] -ne 0x5A) { throw "La descarga de smartmontools no es un ejecutable" }
 
       - name: Instalar Inno Setup
         if: steps.ver.outputs.skip != 'true'
