@@ -84,19 +84,15 @@ jobs:
           if ($actual -ne $env:VERSION4) { throw "El ejecutable es $actual pero se esperaba $env:VERSION4. Revisa que el .csproj no defina <AssemblyVersion>." }
           Write-Host "Versión del ejecutable: $actual"
 
-      - name: Preparar smartctl
+      - name: Descargar instalador de smartmontools
         if: steps.ver.outputs.skip != 'true'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          choco install smartmontools -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar smartmontools ($LASTEXITCODE)" }
-          $src = Join-Path $env:ProgramFiles 'smartmontools'
-          $dst = Join-Path (Split-Path $env:PROJECT) 'bin/Release/net48/smartmontools'
-          New-Item -ItemType Directory -Force $dst | Out-Null
-          Copy-Item "$src/bin/smartctl.exe", "$src/bin/drivedb.h" $dst -ErrorAction Stop
-          $license = Get-ChildItem $src -Recurse -Filter 'COPYING*' | Select-Object -First 1
-          if (-not $license) { throw "No se encontró la licencia de smartmontools" }
-          Copy-Item $license.FullName $dst
+          $dst = Join-Path (Split-Path $env:PROJECT) 'bin/Release/net48/smartmontools-setup.exe'
+          gh release download RELEASE_7_5 --repo smartmontools/smartmontools --pattern '*win32-setup.exe' --output $dst
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dst)) { throw "No se pudo descargar smartmontools" }
 
       - name: Instalar Inno Setup
         if: steps.ver.outputs.skip != 'true'

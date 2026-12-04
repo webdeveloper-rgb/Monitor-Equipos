@@ -2,7 +2,7 @@
 ; Guardar en el repositorio Monitor-Equipos como: installer/MonitorAgent-update.iss
 ;
 ; Hace:    copia MonitorAgent.exe, MonitorAgent.exe.config y Newtonsoft.Json.dll
-;          (más la subcarpeta smartmontools)
+;          (e instala smartmontools si falta)
 ;          en {autopf}\MonitorAgent (la misma carpeta que el instalador completo) y arranca el servicio.
 ; No hace: no instala RustDesk ni .NET, no ejecuta "--install" (que necesita el token) y no toca
 ;          config.json / state.json (están en C:\ProgramData\MonitorAgent). Por eso NO lleva token.
@@ -52,14 +52,20 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Source: "{#BuildDir}\MonitorAgent.exe";        DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
 Source: "{#BuildDir}\MonitorAgent.exe.config"; DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
 Source: "{#BuildDir}\Newtonsoft.Json.dll";     DestDir: "{#MonitorInstallDir}"; Flags: ignoreversion
-; smartctl se distribuye junto al agente, en su propia subcarpeta (licencia GPL incluida).
-Source: "{#BuildDir}\smartmontools\*"; DestDir: "{#MonitorInstallDir}\smartmontools"; Flags: ignoreversion
+; Instalador oficial de smartmontools: solo se ejecuta si smartctl no está instalado.
+Source: "{#BuildDir}\smartmontools-setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: not SmartctlDisponible
 
 [Run]
+Filename: "{tmp}\smartmontools-setup.exe"; Parameters: "/S"; Flags: runhidden waituntilterminated; Check: not SmartctlDisponible
 ; Si el actualizador del agente ya lo arrancó, no pasa nada.
 Filename: "{sys}\net.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden
 
 [Code]
+function SmartctlDisponible(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{commonpf}\smartmontools\bin\smartctl.exe'));
+end;
+
 function ServiceExists(): Boolean;
 var
   ResultCode: Integer;
