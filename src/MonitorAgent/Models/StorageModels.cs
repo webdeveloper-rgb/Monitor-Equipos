@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace MonitorAgent.Models
 {
     public class DiskInfo
@@ -31,6 +33,26 @@ namespace MonitorAgent.Models
         public ulong? StartStopCycleCountMax { get; set; }
         public ulong? LoadUnloadCycleCount { get; set; }
         public ulong? LoadUnloadCycleCountMax { get; set; }
+        // Evaluación propia: Good / Caution / Bad / Unknown (Unknown = sin datos, no "sano").
+        public string HealthAssessment { get; set; } = "Unknown";
+        public List<string> HealthReasons { get; set; } = new List<string>();
+        public string HealthSource { get; set; }  // smartctl / windows
+        public bool? TemperatureAlert { get; set; }
+        public List<SmartAttribute> SmartAttributes { get; set; }
+        public int? NvmeCriticalWarning { get; set; }
+        public int? NvmeAvailableSpare { get; set; }
+        public int? NvmeAvailableSpareThreshold { get; set; }
+        public string NvmeMediaErrors { get; set; }
+    }
+
+    public class SmartAttribute
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public int? Value { get; set; }
+        public int? Worst { get; set; }
+        public int? Threshold { get; set; }
+        public string Raw { get; set; }
     }
 
     public class VolumeInfo
